@@ -77,6 +77,16 @@ public class GlassTabView extends FrameLayout implements MainTabsLayout.Tab, Fac
 
     private final TextPaint defaultTextPaint;
 
+    private boolean isMainTab;
+
+    private int bunnyRes() {
+        if (!isMainTab || tabAnimation == null) return 0;
+        if (tabAnimation == TabAnimation.CHATS) return R.drawable.quyon_chats;
+        if (tabAnimation == TabAnimation.CONTACTS) return R.drawable.quyon_contacts;
+        if (tabAnimation == TabAnimation.SETTINGS) return R.drawable.quyon_settings;
+        return 0;
+    }
+
     public GlassTabView(@NonNull Context context) {
         super(context);
         imageView = new RLottieImageView(context);
@@ -260,7 +270,7 @@ public class GlassTabView extends FrameLayout implements MainTabsLayout.Tab, Fac
             backupImageView.setColorFilter(filter);
             backupImageView.invalidate();
         }
-        imageView.setColorFilter(filter);
+        imageView.setColorFilter(isMainTab && (tabAnimation == null || bunnyRes() != 0) ? null : filter);
         textView.setTextColor(colorText);
     }
 
@@ -332,6 +342,13 @@ public class GlassTabView extends FrameLayout implements MainTabsLayout.Tab, Fac
         }
 
         if (tabAnimation == null) {
+            return;
+        }
+
+        final int bunny = bunnyRes();
+        if (bunny != 0) {
+            imageView.setImageResource(bunny);
+            applyColors();
             return;
         }
 
@@ -472,9 +489,15 @@ public class GlassTabView extends FrameLayout implements MainTabsLayout.Tab, Fac
         GlassTabView tab = new GlassTabView(context);
         tab.resourcesProvider = resourcesProvider;
         tab.tabAnimation = tabAnimation;
+        tab.isMainTab = true;
         tab.textView.setText(LocaleController.getString(stringRes));
         tab.checkPlayAnimation(false);
-        tab.imageView.setLayoutParams(LayoutHelper.createFrame(24, 24, Gravity.CENTER_HORIZONTAL | Gravity.TOP, 0, 4, 0, 0));
+        if (tab.bunnyRes() != 0) {
+            tab.imageView.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+            tab.imageView.setLayoutParams(LayoutHelper.createFrame(32, 32, Gravity.CENTER_HORIZONTAL | Gravity.TOP, 0, -2, 0, 0));
+        } else {
+            tab.imageView.setLayoutParams(LayoutHelper.createFrame(24, 24, Gravity.CENTER_HORIZONTAL | Gravity.TOP, 0, 4, 0, 0));
+        }
         tab.colorDefault = Theme.getColor(Theme.key_glass_tabUnselected, resourcesProvider);
         tab.colorSelected = Theme.getColor(Theme.key_glass_tabSelected, resourcesProvider);
         tab.colorSelectedText = Theme.getColor(Theme.key_glass_tabSelectedText, resourcesProvider);
@@ -485,7 +508,10 @@ public class GlassTabView extends FrameLayout implements MainTabsLayout.Tab, Fac
     public static GlassTabView createAvatar(Context context, Theme.ResourcesProvider resourcesProvider, int currentAccount, @StringRes int stringRes) {
         GlassTabView tab = new GlassTabView(context);
         tab.textView.setText(LocaleController.getString(stringRes));
-        tab.imageView.setVisibility(GONE);
+        tab.isMainTab = true;
+        tab.imageView.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+        tab.imageView.setImageResource(R.drawable.quyon_profile);
+        tab.imageView.setLayoutParams(LayoutHelper.createFrame(32, 32, Gravity.CENTER_HORIZONTAL | Gravity.TOP, 0, -2, 0, 0));
 
         TLRPC.User user = MessagesController.getInstance(currentAccount).getUser(UserConfig.getInstance(currentAccount).getClientUserId());
         AvatarDrawable avatarDrawable = new AvatarDrawable(user);
@@ -494,6 +520,7 @@ public class GlassTabView extends FrameLayout implements MainTabsLayout.Tab, Fac
         backupImageView.setForUserOrChat(user, avatarDrawable);
         backupImageView.setRoundRadius(dp(11));
         tab.backupImageView = backupImageView;
+        backupImageView.setVisibility(GONE);
 
         tab.addView(backupImageView, LayoutHelper.createFrame(22, 22, Gravity.CENTER_HORIZONTAL | Gravity.TOP, 0, 5, 0, 0));
         tab.colorDefault = Theme.getColor(Theme.key_glass_tabUnselected, resourcesProvider);
