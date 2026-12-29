@@ -11,6 +11,96 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
+      - name: PINKORA nomi va ikonkasi
+        if: hashFiles('TMessagesProj/src/main/res/drawable-xxhdpi/pinkora_fg.png') != ''
+        run: |
+          python3 - <<'PY'
+          import glob, re, pathlib
+          res = pathlib.Path('TMessagesProj/src/main/res')
+          (res/'drawable-anydpi-v26').mkdir(exist_ok=True)
+          (res/'drawable').mkdir(exist_ok=True)
+          (res/'drawable-anydpi-v26/pinkora_icon.xml').write_text(
+           '<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">'
+           '<background android:drawable="@android:color/black"/>'
+           '<foreground android:drawable="@drawable/pinkora_fg"/></adaptive-icon>')
+          (res/'drawable/pinkora_icon.xml').write_text(
+           '<bitmap xmlns:android="http://schemas.android.com/apk/res/android" android:src="@drawable/pinkora_fg"/>')
+          icons = labels = 0
+          for f in glob.glob('TMessagesProj*/**/AndroidManifest*.xml', recursive=True):
+              p = pathlib.Path(f); s = p.read_text()
+              s, a = re.subn(r'android:(icon|roundIcon)="@(mipmap/[^"]+|drawable/[^"]*launcher[^"]*)"', r'android:\1="@drawable/pinkora_icon"', s)
+              s, b = re.subn(r'android:label="@string/AppName(Beta)?"', 'android:label="PINKORA"', s)
+              p.write_text(s); icons += a; labels += b
+          for f in glob.glob('TMessagesProj*/src/*/res/values*/*.xml'):
+              p = pathlib.Path(f); s = p.read_text()
+              s, n = re.subn(r'(<string name="AppName(Beta)?"[^>]*>)[^<]*(</string>)', r'\1PINKORA\3', s)
+              if n: p.write_text(s)
+          print('icons', icons, 'labels', labels)
+          PY
+      - name: Tepadagi PINKORA yozuvi
+        run: |
+          pip install pillow
+          python3 - <<'PY'
+          import glob, re, struct, pathlib
+          from PIL import Image, ImageDraw, ImageFont
+          res = pathlib.Path('TMessagesProj/src/main/res')
+          groups = {}
+          for f in glob.glob(str(res / 'drawable*' / 'telegram_logo*')):
+              groups.setdefault(pathlib.Path(f).stem, []).append(pathlib.Path(f))
+          print('topildi:', groups)
+          scale = {'mdpi': 1, 'hdpi': 1.5, 'xhdpi': 2, 'xxhdpi': 3, 'xxxhdpi': 4}
+          for name, files in groups.items():
+              f = files[0]
+              if f.suffix == '.xml':
+                  t = f.read_text()
+                  w = re.search(r'android:width="([\d.]+)d', t)
+                  h = re.search(r'android:height="([\d.]+)d', t)
+                  if not (w and h):
+                      continue
+                  w, h = float(w[1]), float(h[1])
+              elif f.suffix == '.png':
+                  w, h = struct.unpack('>II', f.read_bytes()[16:24])
+                  d = scale.get(f.parent.name.split('-')[-1], 1)
+                  w, h = w / d, h / d
+              else:
+                  continue
+              W, H = round(w * 3), round(h * 3)
+              font = ImageFont.truetype('/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf', 200)
+              box = font.getbbox('PINKORA')
+              text = Image.new('RGBA', (box[2] - box[0], box[3] - box[1]))
+              ImageDraw.Draw(text).text((-box[0], -box[1]), 'PINKORA', font=font, fill='white')
+              text.thumbnail((W, H), Image.LANCZOS)
+              img = Image.new('RGBA', (W, H))
+              img.alpha_composite(text, (0, (H - text.height) // 2))
+              for old in files:
+                  old.unlink()
+              (res / 'drawable-xxhdpi').mkdir(exist_ok=True)
+              img.save(res / 'drawable-xxhdpi' / (name + '.png'))
+              print('almashtirildi:', name, W, H)
+          PY
+      - name: Tepadagi quyoncha
+        run: |
+          python3 - <<'PY'
+          import pathlib
+          f = pathlib.Path('TMessagesProj/src/main/java/org/telegram/ui/DialogsActivity.java')
+          s = f.read_text()
+          a = 'contentView.addView(floatingButton3, FragmentFloatingButton.createDefaultLayoutParams());'
+          code = """
+                  if (!onlySelect && initialDialogsType == DIALOGS_TYPE_DEFAULT && !isArchive()) {
+                      android.widget.ImageView bunnyTop = new android.widget.ImageView(context);
+                      bunnyTop.setImageResource(R.drawable.quyon_top);
+                      bunnyTop.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+                      bunnyTop.setClickable(false);
+                      contentView.addView(bunnyTop, LayoutHelper.createFrame(116, 80, Gravity.TOP | Gravity.RIGHT, 0, 14, 110, 0));
+                  }"""
+          n = s.count(a)
+          print('topildi:', n)
+          if n == 1:
+              f.write_text(s.replace(a, a + code))
+              print('quyoncha qo\'shildi')
+          else:
+              print('OGOHLANTIRISH: joy topilmadi, quyoncha qo\'shilmadi')
+          PY
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -27,6 +117,11 @@ jobs:
           F=TMessagesProj/src/main/java/org/telegram/messenger/BuildVars.java
           sed -i -E "s/(APP_ID = )[0-9]+;/\1$API_ID;/" $F
           sed -i -E "s/(APP_HASH = )\"[^\"]*\";/\1\"$API_HASH\";/" $F
+      - name: Debug menyuni o'chirish
+        run: |
+          F=TMessagesProj/src/main/java/org/telegram/messenger/BuildVars.java
+          sed -i 's/DEBUG_VERSION = BuildConfig.DEBUG_VERSION;/DEBUG_VERSION = false;/' $F
+          sed -i 's/DEBUG_PRIVATE_VERSION = BuildConfig.DEBUG_PRIVATE_VERSION;/DEBUG_PRIVATE_VERSION = false;/' $F
       - name: Yig'ish
         run: |
           chmod +x gradlew
