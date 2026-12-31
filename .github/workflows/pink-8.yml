@@ -1,0 +1,530 @@
+name: PINKORA iOS 7
+on:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - name: Joy bo'shatish
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: PINKORA nomi va ikonkasi
+        if: hashFiles('TMessagesProj/src/main/res/drawable-xxhdpi/pinkora_fg.png') != ''
+        run: |
+          python3 - <<'PY'
+          import glob, re, pathlib
+          res = pathlib.Path('TMessagesProj/src/main/res')
+          (res/'drawable-anydpi-v26').mkdir(exist_ok=True)
+          (res/'drawable').mkdir(exist_ok=True)
+          (res/'drawable-anydpi-v26/pinkora_icon.xml').write_text(
+           '<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">'
+           '<background android:drawable="@android:color/black"/>'
+           '<foreground android:drawable="@drawable/pinkora_fg"/></adaptive-icon>')
+          (res/'drawable/pinkora_icon.xml').write_text(
+           '<bitmap xmlns:android="http://schemas.android.com/apk/res/android" android:src="@drawable/pinkora_fg"/>')
+          icons = labels = 0
+          for f in glob.glob('TMessagesProj*/**/AndroidManifest*.xml', recursive=True):
+              p = pathlib.Path(f); s = p.read_text()
+              s, a = re.subn(r'android:(icon|roundIcon)="@(mipmap/[^"]+|drawable/[^"]*launcher[^"]*)"', r'android:\1="@drawable/pinkora_icon"', s)
+              s, b = re.subn(r'android:label="@string/AppName(Beta)?"', 'android:label="PINKORA"', s)
+              p.write_text(s); icons += a; labels += b
+          for f in glob.glob('TMessagesProj*/src/*/res/values*/*.xml'):
+              p = pathlib.Path(f); s = p.read_text()
+              s, n = re.subn(r'(<string name="AppName(Beta)?"[^>]*>)[^<]*(</string>)', r'\1PINKORA\3', s)
+              if n: p.write_text(s)
+          print('icons', icons, 'labels', labels)
+          PY
+      - name: Tepadagi PINKORA yozuvi
+        run: |
+          pip install pillow
+          python3 - <<'PY'
+          import glob, re, struct, pathlib
+          from PIL import Image, ImageDraw, ImageFont
+          res = pathlib.Path('TMessagesProj/src/main/res')
+          groups = {}
+          for f in glob.glob(str(res / 'drawable*' / 'telegram_logo*')):
+              groups.setdefault(pathlib.Path(f).stem, []).append(pathlib.Path(f))
+          print('topildi:', groups)
+          scale = {'mdpi': 1, 'hdpi': 1.5, 'xhdpi': 2, 'xxhdpi': 3, 'xxxhdpi': 4}
+          for name, files in groups.items():
+              f = files[0]
+              if f.suffix == '.xml':
+                  t = f.read_text()
+                  w = re.search(r'android:width="([\d.]+)d', t)
+                  h = re.search(r'android:height="([\d.]+)d', t)
+                  if not (w and h):
+                      continue
+                  w, h = float(w[1]), float(h[1])
+              elif f.suffix == '.png':
+                  w, h = struct.unpack('>II', f.read_bytes()[16:24])
+                  d = scale.get(f.parent.name.split('-')[-1], 1)
+                  w, h = w / d, h / d
+              else:
+                  continue
+              W, H = round(w * 3), round(h * 3)
+              font = ImageFont.truetype('/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf', 200)
+              box = font.getbbox('PINKORA')
+              text = Image.new('RGBA', (box[2] - box[0], box[3] - box[1]))
+              ImageDraw.Draw(text).text((-box[0], -box[1]), 'PINKORA', font=font, fill='white')
+              text.thumbnail((W, H), Image.LANCZOS)
+              img = Image.new('RGBA', (W, H))
+              img.alpha_composite(text, (0, (H - text.height) // 2))
+              for old in files:
+                  old.unlink()
+              (res / 'drawable-xxhdpi').mkdir(exist_ok=True)
+              img.save(res / 'drawable-xxhdpi' / (name + '.png'))
+              print('almashtirildi:', name, W, H)
+          PY
+      - name: Tepadagi quyoncha
+        run: |
+          python3 - <<'PY'
+          import pathlib
+          f = pathlib.Path('TMessagesProj/src/main/java/org/telegram/ui/DialogsActivity.java')
+          s = f.read_text()
+          a = 'contentView.addView(floatingButton3, FragmentFloatingButton.createDefaultLayoutParams());'
+          code = """
+                  if (!onlySelect && initialDialogsType == DIALOGS_TYPE_DEFAULT && !isArchive()) {
+                      android.widget.ImageView bunnyTop = new android.widget.ImageView(context);
+                      bunnyTop.setImageResource(R.drawable.quyon_top);
+                      bunnyTop.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+                      bunnyTop.setClickable(false);
+                      int topW = 116;
+                      int topH = 80;
+                      contentView.addView(bunnyTop, LayoutHelper.createFrame(topW, topH, Gravity.TOP | Gravity.RIGHT, 0, 14, 110, 0));
+                  }"""
+          n = s.count(a)
+          print('topildi:', n)
+          if n == 1:
+              f.write_text(s.replace(a, a + code))
+              print('quyoncha qo\'shildi')
+          else:
+              print('OGOHLANTIRISH: joy topilmadi, quyoncha qo\'shilmadi')
+          PY
+      - name: Pinkora sozlamalari va + quyoncha
+        run: |
+          python3 - <<'PY'
+          import pathlib, re
+
+          pathlib.Path('TMessagesProj/src/main/java/org/telegram/ui/PinkoraSettingsActivity.java').write_text(r'''package org.telegram.ui;
+
+          import android.content.Context;
+          import android.content.SharedPreferences;
+          import android.view.View;
+
+          import org.telegram.messenger.ApplicationLoader;
+          import org.telegram.messenger.R;
+          import org.telegram.ui.Components.UItem;
+          import org.telegram.ui.Components.UniversalAdapter;
+          import org.telegram.ui.Components.UniversalFragment;
+
+          import java.util.ArrayList;
+
+          public class PinkoraSettingsActivity extends UniversalFragment {
+
+              private static final float[] SPEEDS = {1f, 1.25f, 1.5f, 2f, 3f, 4f, 5f};
+              private static final String[] NAMES = {"1x (oddiy)", "1.25x", "1.5x", "2x", "3x", "4x", "5x"};
+
+              private static final float[] SCALES = {0.8f, 1.0f, 1.25f, 1.5f};
+              private static final String[] SCALE_NAMES = {"Kichik (0.8x)", "Oddiy (1.0x)", "Katta (1.25x)", "Juda katta (1.5x)"};
+
+              private static SharedPreferences prefs() {
+                  return ApplicationLoader.applicationContext.getSharedPreferences("pinkora", Context.MODE_PRIVATE);
+              }
+
+              private static int speedIndex() {
+                  int index = prefs().getInt("speed", 0);
+                  return index >= 0 && index < SPEEDS.length ? index : 0;
+              }
+
+              private static int scaleIndex() {
+                  int index = prefs().getInt("icon_scale", 1);
+                  return index >= 0 && index < SCALES.length ? index : 1;
+              }
+
+              public static float iconScale() {
+                  return SCALES[scaleIndex()];
+              }
+
+              public static boolean hideNewsFeed() {
+                  return prefs().getBoolean("hide_news", true);
+              }
+
+              public static int icon(int res) {
+                  int mode = prefs().getInt("icons", 0);
+                  if (mode >= 2 && !ios()) {
+                      if (res == R.drawable.quyon_chats) return R.drawable.msg_discussion;
+                      if (res == R.drawable.quyon_contacts) return R.drawable.msg_contacts;
+                      if (res == R.drawable.quyon_settings) return R.drawable.msg_settings;
+                      if (res == R.drawable.quyon_profile) return R.drawable.msg_openprofile;
+                      if (res == R.drawable.quyon_plus) return R.drawable.filled_fab_compose_32;
+                      return res;
+                  }
+                  if (mode >= 2) {
+                      if (res == R.drawable.quyon_chats) return R.drawable.pin_ios_chats;
+                      if (res == R.drawable.quyon_contacts) return R.drawable.pin_ios_contacts;
+                      if (res == R.drawable.quyon_settings) return R.drawable.pin_ios_settings;
+                      if (res == R.drawable.quyon_profile) return R.drawable.pin_ios_contacts;
+                      if (res == R.drawable.quyon_plus) return R.drawable.pin_ios_compose;
+                      return res;
+                  }
+                  if (mode != 1) return res;
+                  if (res == R.drawable.quyon_chats) return R.drawable.qiz_chats;
+                  if (res == R.drawable.quyon_contacts) return R.drawable.qiz_contacts;
+                  if (res == R.drawable.quyon_settings) return R.drawable.qiz_settings;
+                  if (res == R.drawable.quyon_profile) return R.drawable.qiz_profile;
+                  if (res == R.drawable.quyon_plus) return R.drawable.qiz_plus;
+                  if (res == R.drawable.quyon_top) return R.drawable.qiz_top;
+                  return res;
+              }
+
+              public static boolean monoIcons() {
+                  return prefs().getInt("icons", 0) >= 2;
+              }
+
+              public static boolean ios() {
+                  return prefs().getBoolean("ios", false);
+              }
+
+              public static boolean iosTitle() {
+                  return ios() && prefs().getBoolean("ios_title", true);
+              }
+
+              public static boolean iosSearch() {
+                  return false; // alohida qidiruv tugmasi olib tashlangan
+              }
+
+              public static boolean iosChat() {
+                  return ios() && prefs().getBoolean("ios_chat", true);
+              }
+
+              public static boolean clearTabs() {
+                  return prefs().getBoolean("clear_tabs", false);
+              }
+
+              public static float speed() {
+                  return SPEEDS[speedIndex()];
+              }
+
+              @Override
+              protected CharSequence getTitle() {
+                  return "Pinkora sozlamalari";
+              }
+
+              @Override
+              protected void fillItems(ArrayList<UItem> items, UniversalAdapter adapter) {
+                  items.add(UItem.asHeader("Animatsiya o‘tish tezligi"));
+                  for (int i = 0; i < SPEEDS.length; i++) {
+                      items.add(UItem.asRadio(i + 1, NAMES[i]).setChecked(i == speedIndex()));
+                  }
+                  items.add(UItem.asShadow(null));
+                  items.add(UItem.asHeader("iOS dizayn"));
+                  items.add(UItem.asCheck(31, "iOS dizaynini yoqish").setChecked(ios()));
+                  if (ios()) {
+                      items.add(UItem.asCheck(33, "O‘rtada Chats sarlavhasi").setChecked(iosTitle()));
+                      items.add(UItem.asCheck(35, "Chat ichida nom o‘rtada").setChecked(iosChat()));
+                  }
+                  items.add(UItem.asCheck(32, "Pastki panel shaffof").setChecked(clearTabs()));
+                  items.add(UItem.asShadow(null));
+                  items.add(UItem.asHeader("Ikonkalar"));
+                  items.add(UItem.asRadio(11, "Quyoncha").setChecked(prefs().getInt("icons", 0) == 0));
+                  items.add(UItem.asRadio(12, "Qizcha").setChecked(prefs().getInt("icons", 0) == 1));
+                  items.add(UItem.asRadio(13, "Telegram standart").setChecked(prefs().getInt("icons", 0) >= 2));
+                  items.add(UItem.asShadow(null));
+                  items.add(UItem.asHeader("Ikonkalar razmeri"));
+                  for (int i = 0; i < SCALES.length; i++) {
+                      items.add(UItem.asRadio(20 + i, SCALE_NAMES[i]).setChecked(i == scaleIndex()));
+                  }
+                  items.add(UItem.asShadow(null));
+                  items.add(UItem.asHeader("Qo‘shimcha"));
+                  items.add(UItem.asCheck(30, "Yangiliklar tasmasini o‘chirish").setChecked(hideNewsFeed()));
+                  items.add(UItem.asShadow("Tanlagandan keyin ilovani to‘liq yopib, qayta oching."));
+              }
+
+              @Override
+              protected void onClick(UItem item, View view, int position, float x, float y) {
+                  if (item.id >= 11 && item.id <= 13) {
+                      prefs().edit().putInt("icons", item.id - 11).apply();
+                      listView.adapter.update(true);
+                  } else if (item.id >= 1 && item.id <= SPEEDS.length) {
+                      prefs().edit().putInt("speed", item.id - 1).apply();
+                      listView.adapter.update(true);
+                  } else if (item.id >= 20 && item.id < 20 + SCALES.length) {
+                      prefs().edit().putInt("icon_scale", item.id - 20).apply();
+                      listView.adapter.update(true);
+                  } else if (item.id == 31) {
+                      prefs().edit().putBoolean("ios", !ios()).apply();
+                      listView.adapter.update(true);
+                  } else if (item.id >= 33 && item.id <= 35) {
+                      String key = item.id == 33 ? "ios_title" : item.id == 34 ? "ios_search" : "ios_chat";
+                      prefs().edit().putBoolean(key, !prefs().getBoolean(key, true)).apply();
+                      listView.adapter.update(true);
+                  } else if (item.id == 32) {
+                      prefs().edit().putBoolean("clear_tabs", !clearTabs()).apply();
+                      listView.adapter.update(true);
+                  } else if (item.id == 30) {
+                      prefs().edit().putBoolean("hide_news", !hideNewsFeed()).apply();
+                      listView.adapter.update(true);
+                  }
+              }
+
+              @Override
+              protected boolean onLongClick(UItem item, View view, int position, float x, float y) {
+                  return false;
+              }
+          }
+          ''', encoding='utf-8')
+
+          UI = pathlib.Path('TMessagesProj/src/main/java/org/telegram/ui')
+          RES = pathlib.Path('TMessagesProj/src/main/res')
+
+          def patch(name, old, new, count=1):
+              f = UI / name
+              s = f.read_text()
+              n = s.count(old)
+              if n != count:
+                  raise SystemExit(f'XATO: {name}: "{old}" {n} marta topildi, kerak {count}')
+              f.write_text(s.replace(old, new))
+
+          # 1. Sozlamalarda Pinkora bo'limi + ustiga ikonka (pinkora_menu.png)
+          has_menu = any(RES.glob('drawable*/pinkora_menu.*'))
+          menu_res = 'R.drawable.pinkora_menu' if has_menu else 'R.drawable.msg_favorite'
+
+          s = (UI / 'SettingsActivity.java').read_text()
+          line = re.search(r'\n[ \t]*items\.add\(SettingCell\.Factory\.of\(10, IconBackgroundColors\.PURPLE[^\n]*', s).group(0)
+          patch('SettingsActivity.java', line, line + f'\n        items.add(SettingCell.Factory.of(900, 0xFFFF6FAE, 0xFFE6458C, {menu_res}, "Pinkora"));')
+          m = re.search(r'\n([ \t]*)case 1:\s*\n\s*presentSettingFragment\(new UserInfoActivity\(\)\);', s)
+          patch('SettingsActivity.java', m.group(0), '\n' + m[1] + 'case 900:\n' + m[1] + '    presentSettingFragment(new PinkoraSettingsActivity());\n' + m[1] + '    break;' + m.group(0))
+
+          if has_menu and (UI / 'Cells/SettingCell.java').exists():
+              sc = (UI / 'Cells/SettingCell.java').read_text()
+              sc = sc.replace('iconView.setImageResource(icon);', 'iconView.setImageResource(icon); if (icon == org.telegram.messenger.R.drawable.pinkora_menu) { iconView.clearColorFilter(); iconView.setColorFilter(null); }')
+              (UI / 'Cells/SettingCell.java').write_text(sc)
+
+          # 2. Versiyadagi rasm va yozuvni o'chirish
+          s_ver = (UI / 'SettingsActivity.java').read_text()
+          s_ver = re.sub(r'items\.add\(UItem\.asShadow\([^)]*BuildVars\.BUILD_VERSION_STRING[^)]*\)\);', '// Versiya ochirildi', s_ver)
+          (UI / 'SettingsActivity.java').write_text(s_ver)
+
+          # 3. Animatsiya tezligi (eski holicha)
+          A = 'ActionBar/ActionBarLayout.java'
+          SPEED = 'org.telegram.ui.PinkoraSettingsActivity.speed()'
+          patch(A, 'float duration = preview && open ? 190.0f : 150.0f;', f'float duration = (preview && open ? 190.0f : 150.0f) / {SPEED};')
+          for old in ('newBackTransitions() ? 380 : 50);', 'newBackTransitions() ? 320 : 120);'):
+              patch(A, old, old + f'\n            duration = (int) (duration / {SPEED});')
+
+          # 4. "+" tugmasiga quyoncha/qizcha + razmer + sifat (clearColorFilter)
+          B = 'Components/FragmentFloatingButton.java'
+          patch(B, 'imageView.setImageResource(drawable);', '''bunny = drawable == org.telegram.messenger.R.drawable.quyon_plus || drawable == org.telegram.messenger.R.drawable.qiz_plus;
+                  if (bunny) {
+                      imageView.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                      imageView.setAdjustViewBounds(true);
+                  }
+                  imageView.setImageResource(drawable);
+                  applyBunny();''')
+          patch(B, '@Override\n    public void updateColors() {', '''private boolean bunny;
+
+              private void applyBunny() {
+                  if (bunny) {
+                      imageView.clearColorFilter();
+                      imageView.setColorFilter(null);
+                      setBackground(null);
+                      setTranslationZ(0);
+                  }
+              }
+
+              @Override
+              public void updateColors() {
+                  updateBaseColors();
+                  applyBunny();
+              }
+
+              private void updateBaseColors() {''')
+          patch('DialogsActivity.java', 'setImageResource(R.drawable.filled_fab_compose_32);', 'setImageResource(R.drawable.quyon_plus);')
+          patch('DialogsActivity.java', 'setImageResource(R.drawable.quyon_plus);', """setImageResource(R.drawable.quyon_plus);
+                      FrameLayout.LayoutParams bunnyParams = FragmentFloatingButton.createDefaultLayoutParams();
+                      bunnyParams.width = bunnyParams.height = AndroidUtilities.dp(88 * org.telegram.ui.PinkoraSettingsActivity.iconScale());
+                      bunnyParams.leftMargin = bunnyParams.rightMargin = 0;
+                      bunnyParams.bottomMargin = AndroidUtilities.dp(8);
+                      floatingButton3.setLayoutParams(bunnyParams);""")
+          patch('DialogsActivity.java', 'baseTranslationY - dp(52)', 'baseTranslationY - dp(92)', 2)
+
+          # 5. Yangiliklar bo'limini Pinkora sozlamasidan yashirish
+          patch('MainTabsActivity.java', 'getMessagesController().newsFeedAllowed();', '(getMessagesController().newsFeedAllowed() && !org.telegram.ui.PinkoraSettingsActivity.hideNewsFeed());', 2)
+
+          # 6. Pastki tab ikonkalariga razmer va sifat qo'shish (quyoncha tegilmagan)
+          ICON = 'org.telegram.ui.PinkoraSettingsActivity.icon'
+          SCALE = 'org.telegram.ui.PinkoraSettingsActivity.iconScale()'
+          G = 'Components/glass/GlassTabView.java'
+          for n in ('chats', 'contacts', 'settings'):
+              patch(G, f'return R.drawable.quyon_{n};', f'return {ICON}(R.drawable.quyon_{n});')
+          patch(G, 'setImageResource(R.drawable.quyon_profile);', f'setImageResource({ICON}(R.drawable.quyon_profile));\n        if (!org.telegram.ui.PinkoraSettingsActivity.monoIcons()) {{ tab.imageView.setScaleX({SCALE}); tab.imageView.setScaleY({SCALE}); }}\n        tab.imageView.clearColorFilter();')
+          patch('DialogsActivity.java', 'setImageResource(R.drawable.quyon_plus);', f'setImageResource({ICON}(R.drawable.quyon_plus));')
+          patch('DialogsActivity.java', 'setImageResource(R.drawable.quyon_top);', f'setImageResource({ICON}(R.drawable.quyon_top));')
+          # Tepadagi rasm: tanlov va o'lcham darhol qo'llanadi
+          TOP = 'contentView.addView(bunnyTop, LayoutHelper.createFrame(topW, topH, Gravity.TOP | Gravity.RIGHT, 0, 14, 110, 0));'
+          patch('DialogsActivity.java', TOP, TOP + """
+                      bunnyTop.getViewTreeObserver().addOnPreDrawListener(() -> {
+                          int res = org.telegram.ui.PinkoraSettingsActivity.icon(R.drawable.quyon_top);
+                          float scale = 1f; // tepadagi rasm o'lchami o'zgarmaydi
+                          String key = res + ":" + scale;
+                          if (!key.equals(bunnyTop.getTag())) {
+                              bunnyTop.setTag(key);
+                              bunnyTop.setImageResource(res);
+                              android.view.ViewGroup.LayoutParams topParams = bunnyTop.getLayoutParams();
+                              topParams.width = AndroidUtilities.dp(116 * scale);
+                              topParams.height = AndroidUtilities.dp(80 * scale);
+                              bunnyTop.setLayoutParams(topParams);
+                          }
+                          return true;
+                      });""")
+          # Shaffof pastki panel
+          patch('MainTabsActivity.java', 'tabsView.setBackground(tabsViewBackground);', """tabsView.setBackground(tabsViewBackground);
+                  if (org.telegram.ui.PinkoraSettingsActivity.clearTabs()) {
+                      tabsViewBackground.setAlpha(90);
+                  }""")
+          # iOS uslubi: chat tepasida nom o'rtada, avatar o'ngda
+          C = 'Components/ChatAvatarContainer.java'
+          END = 'subtitleTextLargerCopyView.layout(l, subtitleTop, l + subtitleTextLargerCopyView.getMeasuredWidth(), subtitleTop + subtitleTextLargerCopyView.getTextHeight());\n        }\n'
+          patch(C, END, END + """        if (org.telegram.ui.PinkoraSettingsActivity.iosChat() && avatarImageView.getVisibility() == VISIBLE) {
+                      final int size = avatarImageView.getMeasuredWidth();
+                      final int avatarX = right - left - size - dp(6);
+                      avatarImageView.layout(avatarX, 1 + viewTop, avatarX + size, 1 + viewTop + avatarImageView.getMeasuredHeight());
+                      final int space = Math.max(0, avatarX - dp(6) - leftPadding);
+                      titleTextView.setGravity(titleTextView.getTextWidth() + dp(40) < space ? Gravity.CENTER_HORIZONTAL : Gravity.LEFT);
+                      pinkoraCenter(titleTextView, space);
+                      if (subtitleTextView != null) {
+                          subtitleTextView.setGravity(Gravity.CENTER_HORIZONTAL);
+                          pinkoraCenter(subtitleTextView, space);
+                      } else if (animatedSubtitleTextView != null) {
+                          animatedSubtitleTextView.setGravity(Gravity.CENTER_HORIZONTAL);
+                          pinkoraCenter(animatedSubtitleTextView, space);
+                      }
+                      final int shift = avatarX - 1 - leftPadding;
+                      if (timeItem != null) timeItem.offsetLeftAndRight(shift);
+                      if (starBgItem != null) starBgItem.offsetLeftAndRight(shift);
+                      if (starFgItem != null) starFgItem.offsetLeftAndRight(shift);
+                      if (communityItem != null) communityItem.offsetLeftAndRight(shift);
+                  }
+          """)
+          patch(C, '    @Override\n    protected void onLayout(boolean changed, int left, int top, int right, int bottom) {', """    private void pinkoraCenter(android.view.View view, int width) {
+                  final int y = view.getTop();
+                  final int height = view.getMeasuredHeight();
+                  view.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY));
+                  view.layout(leftPadding, y, leftPadding + width, y + height);
+              }
+
+              @Override
+              protected void onLayout(boolean changed, int left, int top, int right, int bottom) {""")
+          # Tepadagi rasm PINKORA yozuvini yopmasligi uchun o'ngroqqa
+          patch('DialogsActivity.java', 'Gravity.TOP | Gravity.RIGHT, 0, 14, 110, 0));', 'Gravity.TOP | Gravity.RIGHT, 0, 14, 64, 0));')
+          # iOS va Telegram standart ikonkalari
+          P = 'org.telegram.ui.PinkoraSettingsActivity'
+          def vector(name, path):
+              (RES / 'drawable').mkdir(exist_ok=True)
+              (RES / 'drawable' / (name + '.xml')).write_text(
+                  '<vector xmlns:android="http://schemas.android.com/apk/res/android" '
+                  'android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">'
+                  f'<path android:fillColor="#FFFFFFFF" android:fillType="evenOdd" android:pathData="{path}"/></vector>')
+          vector('pin_ios_contacts', 'M12,2a10,10 0,1 0,0.01 0z M12,6a3.5,3.5 0,1 1,-0.01 0z M12,14.5c2.8,0 5.2,1.2 6.3,3.1a8,8 0,0 1,-12.6 0c1.100,-1.900 3.500,-3.100 6.300,-3.100z')
+          vector('pin_ios_chats', 'M9,3C4.6,3 1,5.8 1,9.3c0,1.9 1,3.6 2.7,4.7L3,17l3.600,-1.700c0.8,0.200 1.600,0.300 2.400,0.300c4.400,0 8,-2.800 8,-6.300S13.400,3 9,3z M18.500,9.200c0,4.200 -3.900,7.600 -8.800,7.900c1.400,1.500 3.500,2.400 5.800,2.400c0.800,0 1.500,-0.100 2.200,-0.300L21,21l-0.600,-3c1.600,-1.100 2.600,-2.700 2.600,-4.500c0,-2.400 -1.800,-4.500 -4.500,-4.300z')
+          vector('pin_ios_settings', 'M10.3,2h3.4l0.5,2.6l1.7,0.7l2.2,-1.5l2.4,2.4l-1.5,2.2l0.7,1.7l2.3,0.5v3.4l-2.3,0.5l-0.7,1.7l1.5,2.2l-2.4,2.4l-2.2,-1.5l-1.7,0.7l-0.5,2.5h-3.4l-0.5,-2.5l-1.7,-0.7l-2.2,1.5l-2.4,-2.4l1.5,-2.2l-0.7,-1.7L2,14v-3.4l2.3,-0.5L5,8.4L3.5,6.2l2.4,-2.4l2.2,1.5l1.7,-0.7z M12,8.5a3.5,3.5 0,1 0,0.01 0z')
+          vector('pin_ios_compose', 'M4,4h9v2H6v12h12v-7h2v9H4z M17.5,2.5l4,4L13,15H9v-4z')
+
+          # Bir rangli ikonkalar mavzu rangiga bo'yaladi
+          patch(G, 'textView.setTextColor(colorText);', f'textView.setTextColor(colorText);\n        if ({P}.monoIcons()) imageView.setColorFilter(filter);')
+          patch(G, 'tab.imageView.clearColorFilter();', f'if (!{P}.monoIcons()) tab.imageView.clearColorFilter();')
+          # Oddiy "+" tugma o'z joyida qoladi
+          patch('DialogsActivity.java', 'floatingButton3.setLayoutParams(bunnyParams);', f'if (!{P}.monoIcons()) floatingButton3.setLayoutParams(bunnyParams);')
+          patch('DialogsActivity.java', 'baseTranslationY - dp(92)', f'baseTranslationY - dp({P}.monoIcons() ? 52 : 92)', 2)
+          # Tepadagi rasm faqat quyoncha/qizchada
+          patch('DialogsActivity.java', 'bunnyTop.setClickable(false);', f'bunnyTop.setClickable(false);\n            bunnyTop.setVisibility({P}.monoIcons() || {P}.iosTitle() ? android.view.View.GONE : android.view.View.VISIBLE);')
+          # Bir rangli ikonkalar 24dp (quyoncha 32dp bo'lib qoladi)
+          patch(G, 'if (tab.bunnyRes() != 0) {', f'if (tab.bunnyRes() != 0 && !{P}.monoIcons()) {{')
+          patch(G, 'backupImageView.setVisibility(GONE);', f'backupImageView.setVisibility(GONE);\n        if ({P}.monoIcons()) tab.imageView.setLayoutParams(LayoutHelper.createFrame(24, 24, Gravity.CENTER_HORIZONTAL | Gravity.TOP, 0, 4, 0, 0));')
+          # iOS: o'rtada Chats sarlavhasi
+          patch('DialogsActivity.java', 'actionBar.setTitle(ssb, statusDrawable);', f"""actionBar.setTitle(ssb, statusDrawable);
+                          if ({P}.iosTitle()) {{
+                              actionBar.setTitle(getString(R.string.MainTabsChats), statusDrawable);
+                              actionBar.setCenterTitleAndGlass(true);
+                          }}""")
+          patch('DialogsActivity.java', '    private FragmentFloatingButton floatingButton3;', """    private FragmentFloatingButton floatingButton3;
+
+              public void pinkoraOpenSearch() {
+                  if (searchItem != null) searchItem.performClick();
+              }""")
+
+          # iOS: pastki panel yonida alohida qidiruv tugmasi
+          M = 'MainTabsActivity.java'
+          patch(M, '    private View fadeView;', '    private View fadeView;\n    private android.widget.ImageView pinkoraSearch;')
+          ADD = 'contentView.addView(tabsViewWrapper, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.BOTTOM));'
+          patch(M, ADD, ADD + f"""
+                  if ({P}.iosSearch()) {{
+                      ((FrameLayout.LayoutParams) tabsView.getLayoutParams()).rightMargin = dp(68);
+                      ((FrameLayout.LayoutParams) tabsView.getLayoutParams()).gravity = Gravity.BOTTOM | Gravity.LEFT;
+                      pinkoraSearch = new android.widget.ImageView(context);
+                      pinkoraSearch.setImageResource(R.drawable.outline_header_search);
+                      pinkoraSearch.setScaleType(android.widget.ImageView.ScaleType.CENTER);
+                      pinkoraSearch.setColorFilter(Theme.getColor(Theme.key_glass_tabUnselected, resourceProvider));
+                      android.graphics.drawable.GradientDrawable circle = new android.graphics.drawable.GradientDrawable();
+                      circle.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+                      circle.setColor(Theme.getColor(Theme.key_windowBackgroundWhite, resourceProvider));
+                      if ({P}.clearTabs()) circle.setAlpha(90);
+                      pinkoraSearch.setBackground(circle);
+                      if (!{P}.clearTabs()) pinkoraSearch.setElevation(dp(3));
+                      pinkoraSearch.setOnClickListener(v -> {{
+                          viewPager.scrollToPosition(positionChats());
+                          AndroidUtilities.runOnUIThread(() -> {{
+                              if (dialogsActivity != null) dialogsActivity.pinkoraOpenSearch();
+                          }}, 300);
+                      }});
+                      tabsViewWrapper.addView(pinkoraSearch, LayoutHelper.createFrame(56, 56, Gravity.BOTTOM | Gravity.RIGHT, 0, 0, 12, 8));
+                  }}""")
+          patch(M, 'tabsView.setVisibility(factor > 0 ? View.VISIBLE : View.GONE);', """tabsView.setVisibility(factor > 0 ? View.VISIBLE : View.GONE);
+                  if (pinkoraSearch != null) {
+                      pinkoraSearch.setAlpha(factor);
+                      pinkoraSearch.setEnabled(factor >= 1);
+                      pinkoraSearch.setVisibility(factor > 0 ? View.VISIBLE : View.GONE);
+                  }""")
+          print('Pinkora ozgarishlari qoshildi')
+          PY
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Android vositalari
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
+      - name: API kalitlarini qo'yish
+        env:
+          API_ID: ${{ secrets.API_ID }}
+          API_HASH: ${{ secrets.API_HASH }}
+        run: |
+          F=TMessagesProj/src/main/java/org/telegram/messenger/BuildVars.java
+          sed -i -E "s/(APP_ID = )[0-9]+;/\1$API_ID;/" $F
+          sed -i -E "s/(APP_HASH = )\"[^\"]*\";/\1\"$API_HASH\";/" $F
+      - name: Debug menyuni o'chirish
+        run: |
+          F=TMessagesProj/src/main/java/org/telegram/messenger/BuildVars.java
+          sed -i -E 's/DEBUG_VERSION = [^;]+;/DEBUG_VERSION = false;/' $F
+          sed -i -E 's/DEBUG_PRIVATE_VERSION = [^;]+;/DEBUG_PRIVATE_VERSION = false;/' $F
+          sed -i -E 's/LOGS_ENABLED = [^;]+;/LOGS_ENABLED = false;/' $F
+          python3 - <<'PY'
+          import pathlib, re
+          f = pathlib.Path('TMessagesProj/src/main/java/org/telegram/ui/MainTabsActivity.java')
+          s = f.read_text()
+          s, n = re.subn(r'if \(BuildConfig\.DEBUG_PRIVATE_VERSION\) \{(\s*o\.add\(R\.drawable\.menu_download_round, "Dump Canvas")', r'if (false) {\1', s)
+          f.write_text(s)
+          print('Dump Canvas menyusi o\'chirildi:', n)
+          PY
+      - name: Yig'ish
+        run: |
+          chmod +x gradlew
+          ./gradlew :TMessagesProj_App:assembleAfatDebug --stacktrace
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apk
+          path: TMessagesProj_App/build/outputs/apk/**/*.apk
