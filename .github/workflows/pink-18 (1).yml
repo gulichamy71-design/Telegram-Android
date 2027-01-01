@@ -1,0 +1,858 @@
+name: PINKORA 18
+on:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - name: Joy bo'shatish
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: PyYAML
+        run: pip install pyyaml || pip install --break-system-packages pyyaml
+      - name: Pinkora 8 qadamlari (ozgartirilmagan)
+        run: |
+          python3 - <<'PY'
+          import yaml, subprocess, pathlib, sys
+          wf = yaml.safe_load(open('.github/workflows/pink-8.yml'))
+          steps = {s.get('name'): s for s in wf['jobs']['build']['steps']}
+          for n in ['PINKORA nomi va ikonkasi', 'Tepadagi PINKORA yozuvi', 'Tepadagi quyoncha', 'Pinkora sozlamalari va + quyoncha']:
+              if n == 'PINKORA nomi va ikonkasi' and not pathlib.Path('TMessagesProj/src/main/res/drawable-xxhdpi/pinkora_fg.png').exists():
+                  print('otkazib yuborildi:', n)
+                  continue
+              print('=====', n, flush=True)
+              r = subprocess.run(['bash', '--noprofile', '--norc', '-eo', 'pipefail', '-c', steps[n]['run']])
+              if r.returncode:
+                  sys.exit(r.returncode)
+          PY
+      - name: iOS dizaynni olib tashlash, chat ichida nom ortada qoladi
+        run: |
+          python3 - <<'PY'
+          import pathlib, re
+          f = pathlib.Path('TMessagesProj/src/main/java/org/telegram/ui/PinkoraSettingsActivity.java')
+          s = f.read_text(encoding='utf-8')
+
+          def rep(old, new):
+              global s
+              if s.count(old) != 1:
+                  raise SystemExit('XATO: iOS olib tashlash: topilmadi: ' + old[:60])
+              s = s.replace(old, new)
+
+          rep('return prefs().getBoolean("ios", false);', 'return false;')
+          rep('return ios() && prefs().getBoolean("ios_chat", true);', 'return prefs().getBoolean("ios_chat", true);')
+          rep('return prefs().getBoolean("clear_tabs", false);', 'return false;')
+          s, n = re.subn(r'items\.add\(UItem\.asHeader\("iOS dizayn"\)\);.*?items\.add\(UItem\.asCheck\(32, "Pastki panel shaffof"\)\.setChecked\(clearTabs\(\)\)\);',
+              lambda m: 'items.add(UItem.asHeader("Chat"));\n        items.add(UItem.asCheck(35, "Chat ichida nom o\\u2018rtada").setChecked(iosChat()));', s, count=1, flags=re.S)
+          if n != 1:
+              raise SystemExit('XATO: iOS bloki topilmadi')
+          f.write_text(s, encoding='utf-8')
+          print('iOS dizayn olib tashlandi, chat ichida nom ortada qoldi')
+          PY
+      - name: Shisha dizayn, shaffof panel ochirish va avto-qayta yoqish
+        run: |
+          python3 - <<'PY'
+          import pathlib
+          M = pathlib.Path('TMessagesProj/src/main/java/org/telegram/messenger')
+          (M / 'PinkoraGuard.java').write_text(r'''package org.telegram.messenger;
+
+          import android.app.AlarmManager;
+          import android.app.PendingIntent;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.content.SharedPreferences;
+          import android.os.Handler;
+          import android.os.Looper;
+          import android.os.Process;
+
+          public class PinkoraGuard {
+              private static boolean started;
+              private static volatile long lastBeat;
+
+              public static void start(final Context context) {
+                  if (started || context == null) {
+                      return;
+                  }
+                  started = true;
+                  final Context app = context.getApplicationContext() != null ? context.getApplicationContext() : context;
+
+                  final Thread.UncaughtExceptionHandler previous = Thread.getDefaultUncaughtExceptionHandler();
+                  Thread.setDefaultUncaughtExceptionHandler((thread, throwable) -> {
+                      try {
+                          restartSoon(app);
+                      } catch (Throwable ignore) {
+                      }
+                      if (previous != null) {
+                          previous.uncaughtException(thread, throwable);
+                      } else {
+                          Process.killProcess(Process.myPid());
+                          System.exit(10);
+                      }
+                  });
+
+                  final Handler main = new Handler(Looper.getMainLooper());
+                  lastBeat = System.currentTimeMillis();
+                  main.post(new Runnable() {
+                      @Override
+                      public void run() {
+                          lastBeat = System.currentTimeMillis();
+                          main.postDelayed(this, 2000);
+                      }
+                  });
+
+                  Thread watchdog = new Thread(() -> {
+                      while (true) {
+                          try {
+                              Thread.sleep(3000);
+                          } catch (InterruptedException e) {
+                              return;
+                          }
+                          try {
+                              if (ApplicationLoader.mainInterfacePaused) {
+                                  lastBeat = System.currentTimeMillis();
+                                  continue;
+                              }
+                              if (System.currentTimeMillis() - lastBeat > 15000) {
+                                  if (restartSoon(app)) {
+                                      Process.killProcess(Process.myPid());
+                                      System.exit(10);
+                                  } else {
+                                      lastBeat = System.currentTimeMillis();
+                                  }
+                              }
+                          } catch (Throwable ignore) {
+                          }
+                      }
+                  }, "PinkoraWatchdog");
+                  watchdog.setDaemon(true);
+                  watchdog.start();
+              }
+
+              private static boolean restartSoon(Context context) {
+                  try {
+                      SharedPreferences prefs = context.getSharedPreferences("pinkora_guard", Context.MODE_PRIVATE);
+                      long now = System.currentTimeMillis();
+                      if (now - prefs.getLong("last", 0) < 20000) {
+                          return false;
+                      }
+                      prefs.edit().putLong("last", now).commit();
+                      Intent launch = context.getPackageManager().getLaunchIntentForPackage(context.getPackageName());
+                      if (launch == null) {
+                          return false;
+                      }
+                      launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                      int flags = PendingIntent.FLAG_ONE_SHOT | PendingIntent.FLAG_IMMUTABLE;
+                      PendingIntent pendingIntent = PendingIntent.getActivity(context, 7001, launch, flags);
+                      AlarmManager alarmManager = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+                      if (alarmManager == null) {
+                          return false;
+                      }
+                      alarmManager.set(AlarmManager.RTC, now + 1500, pendingIntent);
+                      return true;
+                  } catch (Throwable e) {
+                      return false;
+                  }
+              }
+          }
+          ''', encoding='utf-8')
+
+          def edit(f, old, new):
+              p = pathlib.Path(f)
+              s = p.read_text()
+              if s.count(old) != 1:
+                  print('OGOHLANTIRISH: topilmadi:', f.name, old[:50])
+                  return
+              p.write_text(s.replace(old, new))
+              print('OK:', f.name)
+
+          edit(M / 'LiteMode.java', 'value = preferences.getInt("lite_mode6", defaultValue);', 'value = preferences.getInt("lite_mode6", defaultValue) & ~(FLAG_CHAT_BLUR | FLAG_LIQUID_GLASS);')
+          edit(M / 'LiteMode.java', '        value = flags;\n        savePreference();', '        value = flags & ~(FLAG_CHAT_BLUR | FLAG_LIQUID_GLASS);\n        savePreference();')
+          edit(M / 'ApplicationLoader.java', '        ProxyRotationController.init();', '        ProxyRotationController.init();\n        PinkoraGuard.start(applicationContext);')
+          PY
+      - name: Malika ikonkalari
+        run: |
+          python3 - <<'PY'
+          import pathlib, zipfile, io
+          from PIL import Image
+
+          z = pathlib.Path('princess_7.zip')
+          if not z.exists():
+              raise SystemExit('XATO: princess_7.zip repo asosiy papkasiga yuklanmagan')
+          out = pathlib.Path('TMessagesProj/src/main/res/drawable-xxhdpi')
+          names = {'04': ('chats', 256), '06': ('contacts', 256), '05': ('settings', 256), '07': ('calls', 256),
+                   '01': ('profile', 256), '03': ('plus', 384), '02': ('top', 384)}
+          with zipfile.ZipFile(z) as arc:
+              files = {pathlib.Path(n).stem: n for n in arc.namelist() if n.lower().endswith('.png')}
+              for stem, (name, size) in names.items():
+                  if stem not in files:
+                      raise SystemExit(f'XATO: zip ichida {stem}.png yo\'q')
+                  img = Image.open(io.BytesIO(arc.read(files[stem]))).convert('RGBA')
+                  img.thumbnail((size, size), Image.LANCZOS)
+                  canvas = Image.new('RGBA', (size, size))
+                  canvas.alpha_composite(img, ((size - img.width) // 2, (size - img.height) // 2))
+                  canvas.save(out / f'malika_{name}.png')
+
+          UI = pathlib.Path('TMessagesProj/src/main/java/org/telegram/ui')
+
+          def patch(name, old, new):
+              f = UI / name
+              t = f.read_text(encoding='utf-8')
+              if t.count(old) != 1:
+                  raise SystemExit(f'XATO: {name}: topilmadi: {old[:60]}')
+              f.write_text(t.replace(old, new), encoding='utf-8')
+
+          S = 'PinkoraSettingsActivity.java'
+          lines = ''.join(f'            if (res == R.drawable.quyon_{n}) return R.drawable.malika_{n};\n'
+                          for n in ('chats', 'contacts', 'settings', 'profile', 'plus', 'top'))
+          patch(S, 'if (mode >= 2 && !ios()) {', 'if (mode == 4) {\n' + lines + '            return res;\n        }\n        if (mode >= 2 && !ios()) {')
+          patch(S, 'return prefs().getInt("icons", 0) >= 2;', 'int mode = prefs().getInt("icons", 0);\n        return mode == 2 || mode == 3;')
+          patch(S, 'setChecked(prefs().getInt("icons", 0) >= 2));',
+                'setChecked(monoIcons()));\n        items.add(UItem.asRadio(14, "Malika").setChecked(prefs().getInt("icons", 0) == 4));')
+          patch(S, 'item.id >= 11 && item.id <= 13', 'item.id >= 11 && item.id <= 14')
+          patch(S, 'putInt("icons", item.id - 11)', 'putInt("icons", item.id == 14 ? 4 : item.id - 11)')
+          patch('Components/FragmentFloatingButton.java', 'R.drawable.qiz_plus;',
+                'R.drawable.qiz_plus || drawable == org.telegram.messenger.R.drawable.malika_plus;')
+          # Qo'ng'iroqlar tabi: faqat Malika tanlanganda rasm chiqadi
+          patch('Components/glass/GlassTabView.java', 'return 0;\n    }\n\n    public GlassTabView(',
+                'if (tabAnimation == TabAnimation.CALLS && org.telegram.ui.PinkoraSettingsActivity.icon(R.drawable.quyon_chats) == R.drawable.malika_chats) return R.drawable.malika_calls;\n'
+                '        return 0;\n    }\n\n    public GlassTabView(')
+          print('Malika ikonkalari qoshildi')
+          PY
+      - name: Fayldan ikonka qoshish funksiyasi
+        run: |
+          python3 - <<'PY'
+          import pathlib
+          UI = pathlib.Path('TMessagesProj/src/main/java/org/telegram/ui')
+
+          (UI / 'PinkoraIcons.java').write_text('''package org.telegram.ui;
+
+          import android.content.Context;
+          import android.graphics.Bitmap;
+          import android.graphics.BitmapFactory;
+          import android.graphics.Canvas;
+          import android.graphics.Paint;
+          import android.graphics.RectF;
+          import android.net.Uri;
+          import android.widget.ImageView;
+
+          import org.telegram.messenger.ApplicationLoader;
+          import org.telegram.messenger.R;
+
+          import java.io.ByteArrayOutputStream;
+          import java.io.File;
+          import java.io.FileOutputStream;
+          import java.io.InputStream;
+          import java.util.HashMap;
+          import java.util.zip.ZipEntry;
+          import java.util.zip.ZipInputStream;
+
+          public class PinkoraIcons {
+              private static final String[] SLOTS = {"profile", "top", "plus", "chats", "settings", "contacts", "calls"};
+              private static final HashMap<String, Bitmap> cache = new HashMap<>();
+
+              private static File dir(String name) {
+                  return new File(ApplicationLoader.applicationContext.getFilesDir(), name);
+              }
+
+              private static File file(String slot) {
+                  return new File(dir("pinkora_icons"), slot + ".png");
+              }
+
+              private static boolean enabled() {
+                  return ApplicationLoader.applicationContext.getSharedPreferences("pinkora", Context.MODE_PRIVATE).getInt("icons", 0) == 5;
+              }
+
+              public static boolean has(String slot) {
+                  return enabled() && file(slot).exists();
+              }
+
+              public static boolean hasTop() {
+                  return dir("pinkora_top.png").exists();
+              }
+
+              public static void removeTop() {
+                  dir("pinkora_top.png").delete();
+                  cache.remove("custom_top");
+              }
+
+              public static boolean importTop(Uri uri) {
+                  try (InputStream input = ApplicationLoader.applicationContext.getContentResolver().openInputStream(uri)) {
+                      ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+                      byte[] buffer = new byte[16384];
+                      int read;
+                      while ((read = input.read(buffer)) > 0) {
+                          bytes.write(buffer, 0, read);
+                          if (bytes.size() > 8 * 1024 * 1024) return false;
+                      }
+                      byte[] data = bytes.toByteArray();
+                      BitmapFactory.Options options = new BitmapFactory.Options();
+                      options.inJustDecodeBounds = true;
+                      BitmapFactory.decodeByteArray(data, 0, data.length, options);
+                      options.inSampleSize = 1;
+                      while (Math.max(options.outWidth, options.outHeight) / options.inSampleSize > 768) {
+                          options.inSampleSize *= 2;
+                      }
+                      options.inJustDecodeBounds = false;
+                      Bitmap bitmap = BitmapFactory.decodeByteArray(data, 0, data.length, options);
+                      if (bitmap == null) return false;
+                      try (FileOutputStream out = new FileOutputStream(dir("pinkora_top.png"))) {
+                          bitmap.compress(Bitmap.CompressFormat.PNG, 100, out);
+                      }
+                      cache.remove("custom_top");
+                      return true;
+                  } catch (Throwable e) {
+                      return false;
+                  }
+              }
+
+              public static boolean hasImported() {
+                  return dir("pinkora_icons").exists();
+              }
+
+              public static void removeImported() {
+                  clear(dir("pinkora_icons"));
+                  cache.clear();
+                  android.content.SharedPreferences prefs = ApplicationLoader.applicationContext.getSharedPreferences("pinkora", Context.MODE_PRIVATE);
+                  if (prefs.getInt("icons", 0) == 5) {
+                      prefs.edit().putInt("icons", 0).apply();
+                  }
+              }
+
+              public static boolean missing(String slot) {
+                  return enabled() && !file(slot).exists();
+              }
+
+              public static boolean plainPlus() {
+                  return PinkoraSettingsActivity.monoIcons() || missing("plus");
+              }
+
+              private static String slotFor(int res) {
+                  if (res == R.drawable.quyon_chats) return "chats";
+                  if (res == R.drawable.quyon_contacts) return "contacts";
+                  if (res == R.drawable.quyon_settings) return "settings";
+                  if (res == R.drawable.quyon_profile) return "profile";
+                  if (res == R.drawable.quyon_plus) return "plus";
+                  if (res == R.drawable.quyon_top) return "top";
+                  if (res == R.drawable.malika_calls) return "calls";
+                  return null;
+              }
+
+              public static void apply(ImageView view, int res) {
+                  if (hasTop() && (res == R.drawable.quyon_top || res == R.drawable.qiz_top || res == R.drawable.malika_top)) {
+                      Bitmap top = cache.get("custom_top");
+                      if (top == null) {
+                          top = BitmapFactory.decodeFile(dir("pinkora_top.png").getAbsolutePath());
+                          if (top != null) cache.put("custom_top", top);
+                      }
+                      if (top != null) {
+                          view.setImageBitmap(top);
+                          return;
+                      }
+                  }
+                  String slot = slotFor(res);
+                  if (slot == null || !has(slot)) return;
+                  Bitmap bitmap = cache.get(slot);
+                  if (bitmap == null) {
+                      bitmap = BitmapFactory.decodeFile(file(slot).getAbsolutePath());
+                      if (bitmap == null) return;
+                      cache.put(slot, bitmap);
+                  }
+                  view.setImageBitmap(bitmap);
+              }
+
+              private static String slotForName(String path) {
+                  String name = path.substring(path.lastIndexOf('/') + 1).toLowerCase(java.util.Locale.US);
+                  int dot = name.lastIndexOf('.');
+                  if (dot < 0 || path.startsWith("__MACOSX")) return null;
+                  String ext = name.substring(dot + 1);
+                  if (!ext.equals("png") && !ext.equals("webp") && !ext.equals("jpg") && !ext.equals("jpeg")) return null;
+                  name = name.substring(0, dot);
+                  for (int i = 0; i < SLOTS.length; i++) {
+                      if (name.equals(SLOTS[i]) || name.equals("0" + (i + 1))) return SLOTS[i];
+                  }
+                  return null;
+              }
+
+              private static Bitmap square(byte[] data) {
+                  BitmapFactory.Options options = new BitmapFactory.Options();
+                  options.inJustDecodeBounds = true;
+                  BitmapFactory.decodeByteArray(data, 0, data.length, options);
+                  options.inSampleSize = 1;
+                  while (Math.max(options.outWidth, options.outHeight) / options.inSampleSize > 768) {
+                      options.inSampleSize *= 2;
+                  }
+                  options.inJustDecodeBounds = false;
+                  Bitmap source = BitmapFactory.decodeByteArray(data, 0, data.length, options);
+                  if (source == null) return null;
+                  Bitmap result = Bitmap.createBitmap(384, 384, Bitmap.Config.ARGB_8888);
+                  float scale = 384f / Math.max(source.getWidth(), source.getHeight());
+                  float w = source.getWidth() * scale, h = source.getHeight() * scale;
+                  new Canvas(result).drawBitmap(source, null, new RectF((384 - w) / 2, (384 - h) / 2, (384 + w) / 2, (384 + h) / 2), new Paint(Paint.FILTER_BITMAP_FLAG));
+                  return result;
+              }
+
+              private static void clear(File folder) {
+                  File[] files = folder.listFiles();
+                  if (files != null) {
+                      for (File f : files) f.delete();
+                  }
+                  folder.delete();
+              }
+
+              public static int importZip(Uri uri) {
+                  File temp = dir("pinkora_icons_new");
+                  clear(temp);
+                  temp.mkdirs();
+                  int count = 0;
+                  try (InputStream input = ApplicationLoader.applicationContext.getContentResolver().openInputStream(uri);
+                       ZipInputStream zip = new ZipInputStream(input)) {
+                      ZipEntry entry;
+                      byte[] buffer = new byte[16384];
+                      while ((entry = zip.getNextEntry()) != null) {
+                          String slot = entry.isDirectory() ? null : slotForName(entry.getName());
+                          if (slot == null) continue;
+                          ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+                          int read;
+                          while (bytes.size() <= 8 * 1024 * 1024 && (read = zip.read(buffer)) > 0) {
+                              bytes.write(buffer, 0, read);
+                          }
+                          if (bytes.size() > 8 * 1024 * 1024) continue;
+                          Bitmap bitmap = square(bytes.toByteArray());
+                          if (bitmap == null) continue;
+                          try (FileOutputStream out = new FileOutputStream(new File(temp, slot + ".png"))) {
+                              bitmap.compress(Bitmap.CompressFormat.PNG, 100, out);
+                          }
+                          count++;
+                      }
+                  } catch (Throwable e) {
+                      count = 0;
+                  }
+                  if (count > 0) {
+                      File target = dir("pinkora_icons");
+                      clear(target);
+                      if (!temp.renameTo(target)) count = 0;
+                      cache.clear();
+                  } else {
+                      clear(temp);
+                  }
+                  return count;
+              }
+          }
+          ''', encoding='utf-8')
+
+          def patch(name, old, new):
+              f = UI / name
+              t = f.read_text(encoding='utf-8')
+              if t.count(old) != 1:
+                  raise SystemExit(f'XATO: {name}: topilmadi: {old[:60]}')
+              f.write_text(t.replace(old, new), encoding='utf-8')
+
+          S = 'PinkoraSettingsActivity.java'
+          patch(S, 'if (mode == 4) {', 'if (mode == 5) {\n            return res;\n        }\n        if (mode == 4) {')
+          patch(S, 'items.add(UItem.asRadio(14, "Malika").setChecked(prefs().getInt("icons", 0) == 4));',
+                'items.add(UItem.asRadio(14, "Malika").setChecked(prefs().getInt("icons", 0) == 4));\n'
+                '        items.add(UItem.asRadio(15, "Mening ikonkalarim").setChecked(prefs().getInt("icons", 0) == 5));\n'
+                '        items.add(UItem.asButton(40, "Ikonka faylini tanlash (ZIP)"));\n'
+          '        items.add(UItem.asButton(41, "Tepadagi rasmni tanlash"));\n'
+          '        if (PinkoraIcons.hasTop()) items.add(UItem.asButton(42, "Tepadagi rasmni olib tashlash"));\n'
+          '        if (PinkoraIcons.hasImported()) items.add(UItem.asButton(43, "Mening ikonkalarimni o‘chirish"));')
+          patch(S, 'if (item.id >= 11 && item.id <= 14) {', '''if (item.id == 15) {
+                      prefs().edit().putInt("icons", 5).apply();
+                      listView.adapter.update(true);
+                  } else if (item.id == 40) {
+                      android.content.Intent intent = new android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT);
+                      intent.addCategory(android.content.Intent.CATEGORY_OPENABLE);
+                      intent.setType("*/*");
+                      startActivityForResult(intent, 7741);
+            } else if (item.id == 41) {
+              android.content.Intent intent = new android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT);
+              intent.addCategory(android.content.Intent.CATEGORY_OPENABLE);
+              intent.setType("image/*");
+              startActivityForResult(intent, 7742);
+            } else if (item.id == 43) {
+                PinkoraIcons.removeImported();
+                listView.adapter.update(true);
+                android.widget.Toast.makeText(ApplicationLoader.applicationContext, "O‘chirildi. Ilovani qayta oching.", android.widget.Toast.LENGTH_LONG).show();
+            } else if (item.id == 42) {
+              PinkoraIcons.removeTop();
+              listView.adapter.update(true);
+              android.widget.Toast.makeText(ApplicationLoader.applicationContext, "Olib tashlandi. Ilovani qayta oching.", android.widget.Toast.LENGTH_LONG).show();
+                  } else if (item.id >= 11 && item.id <= 14) {''')
+          patch(S, '    @Override\n    protected void onClick(', '''    @Override
+              public void onActivityResultFragment(int requestCode, int resultCode, android.content.Intent data) {
+                  if (requestCode == 7742 && resultCode == android.app.Activity.RESULT_OK && data != null && data.getData() != null) {
+                final android.net.Uri picked = data.getData();
+                org.telegram.messenger.Utilities.globalQueue.postRunnable(() -> {
+                    final boolean ok = PinkoraIcons.importTop(picked);
+                    org.telegram.messenger.AndroidUtilities.runOnUIThread(() -> {
+                        if (ok && listView != null) listView.adapter.update(true);
+                        android.widget.Toast.makeText(ApplicationLoader.applicationContext, ok ? "Rasm qo‘yildi. Ilovani qayta oching." : "Rasm ochilmadi", android.widget.Toast.LENGTH_LONG).show();
+                    });
+                });
+                return;
+            }
+            if (requestCode != 7741 || resultCode != android.app.Activity.RESULT_OK || data == null || data.getData() == null) {
+                      return;
+                  }
+                  final android.net.Uri uri = data.getData();
+                  org.telegram.messenger.Utilities.globalQueue.postRunnable(() -> {
+                      final int count = PinkoraIcons.importZip(uri);
+                      org.telegram.messenger.AndroidUtilities.runOnUIThread(() -> {
+                          String text = count > 0 ? count + " ta ikonka qo‘shildi. Ilovani qayta oching." : "ZIP ichida mos rasm topilmadi";
+                          if (count > 0) {
+                              prefs().edit().putInt("icons", 5).apply();
+                              if (listView != null) listView.adapter.update(true);
+                          }
+                          android.widget.Toast.makeText(ApplicationLoader.applicationContext, text, android.widget.Toast.LENGTH_LONG).show();
+                      });
+                  });
+              }
+
+              @Override
+              protected void onClick(''')
+
+          G = 'Components/glass/GlassTabView.java'
+          patch(G, 'imageView.setImageResource(bunny);', 'imageView.setImageResource(bunny);\n            org.telegram.ui.PinkoraIcons.apply(imageView, bunny);')
+          call = 'tab.imageView.setImageResource(org.telegram.ui.PinkoraSettingsActivity.icon(R.drawable.quyon_profile));'
+          patch(G, call, call + '\n        org.telegram.ui.PinkoraIcons.apply(tab.imageView, R.drawable.quyon_profile);')
+          patch(G, 'return 0;\n    }\n\n    public GlassTabView(',
+                'if (tabAnimation == TabAnimation.CALLS && org.telegram.ui.PinkoraIcons.has("calls")) return R.drawable.malika_calls;\n'
+                '        return 0;\n    }\n\n    public GlassTabView(')
+          patch('Components/FragmentFloatingButton.java', 'imageView.setImageResource(drawable);', 'imageView.setImageResource(drawable);\n        org.telegram.ui.PinkoraIcons.apply(imageView, drawable);')
+          patch('DialogsActivity.java', 'bunnyTop.setImageResource(res);', 'bunnyTop.setImageResource(res);\n                    org.telegram.ui.PinkoraIcons.apply(bunnyTop, res);')
+          # Yetishmagan rasm orniga Telegramning oddiy ikonkasi
+          patch(S, 'if (mode == 5) {\n            return res;', 'if (mode == 5) {\n            if (res == R.drawable.quyon_plus && PinkoraIcons.missing("plus")) return R.drawable.filled_fab_compose_32;\n            return res;')
+          guard = 'if (!isMainTab || tabAnimation == null) return 0;'
+          patch(G, guard, guard + ''.join(f'\n        if (tabAnimation == TabAnimation.{n.upper()} && org.telegram.ui.PinkoraIcons.missing("{n}")) return 0;' for n in ('chats', 'contacts', 'settings')))
+          # Profil rasmi yoq bolsa oz avataringiz korinadi
+          add = 'tab.addView(backupImageView, LayoutHelper.createFrame(22, 22, Gravity.CENTER_HORIZONTAL | Gravity.TOP, 0, 5, 0, 0));'
+          patch(G, add, add + '\n        if (org.telegram.ui.PinkoraIcons.missing("profile")) {\n            tab.imageView.setVisibility(GONE);\n            backupImageView.setVisibility(VISIBLE);\n        }')
+          D = UI / 'DialogsActivity.java'
+          t = D.read_text(encoding='utf-8')
+          old_fab = 'org.telegram.ui.PinkoraSettingsActivity.monoIcons() ? 52 : 92'
+          old_params = 'if (!org.telegram.ui.PinkoraSettingsActivity.monoIcons()) floatingButton3'
+          old_top = 'org.telegram.ui.PinkoraSettingsActivity.iosTitle() ? android.view.View.GONE'
+          if t.count(old_fab) != 2 or t.count(old_params) != 1 or t.count(old_top) != 1:
+              raise SystemExit('XATO: DialogsActivity: + tugmasi yoki tepadagi rasm topilmadi')
+          t = t.replace(old_fab, 'org.telegram.ui.PinkoraIcons.plainPlus() ? 52 : 92')
+          t = t.replace(old_params, 'if (!org.telegram.ui.PinkoraIcons.plainPlus()) floatingButton3')
+          t = t.replace(old_top, 'org.telegram.ui.PinkoraSettingsActivity.iosTitle() || org.telegram.ui.PinkoraIcons.missing("top") ? android.view.View.GONE')
+          old_vis = 'bunnyTop.setVisibility(org.telegram.ui.PinkoraSettingsActivity.monoIcons()'
+          if t.count(old_vis) != 1:
+              raise SystemExit('XATO: tepadagi rasm sharti topilmadi')
+          t = t.replace(old_vis, 'bunnyTop.setVisibility(!org.telegram.ui.PinkoraIcons.hasTop() && (org.telegram.ui.PinkoraSettingsActivity.monoIcons()')
+          t = t.replace('org.telegram.ui.PinkoraIcons.missing("top") ? android.view.View.GONE', 'org.telegram.ui.PinkoraIcons.missing("top")) ? android.view.View.GONE')
+          D.write_text(t, encoding='utf-8')
+          print('Fayldan ikonka funksiyasi qoshildi')
+          PY
+      - name: Panel shaffofligi, STOP START va pastki ikonkalar
+        run: |
+          python3 - <<'PY'
+          import pathlib, re
+          UI = pathlib.Path('TMessagesProj/src/main/java/org/telegram/ui')
+
+          def patch(name, old, new, count=1):
+              f = UI / name
+              t = f.read_text(encoding='utf-8')
+              if t.count(old) != count:
+                  raise SystemExit(f'XATO: {name}: {t.count(old)} ta topildi, {count} kerak: {old[:60]}')
+              f.write_text(t.replace(old, new), encoding='utf-8')
+
+          S = 'PinkoraSettingsActivity.java'
+          patch(S, 'public static boolean clearTabs() {\n        return false;\n    }', '''public static boolean clearTabs() {
+                  return prefs().getBoolean("panel_clear", false);
+              }
+
+              public static int panelPercent() {
+                  return Math.max(0, Math.min(100, prefs().getInt("panel_percent", 60)));
+              }
+
+              public static int panelAlpha() {
+                  return Math.round(255 * (100 - panelPercent()) / 100f);
+              }
+
+              public static int tabSize() {
+                  return Math.max(24, Math.min(30, Math.round(28 * iconScale())));
+              }
+
+              private View sliderView;
+
+              private View panelSlider() {
+                  if (sliderView != null) return sliderView;
+                  android.content.Context context = getContext();
+                  android.widget.LinearLayout box = new android.widget.LinearLayout(context);
+                  box.setOrientation(android.widget.LinearLayout.VERTICAL);
+                  int pad = org.telegram.messenger.AndroidUtilities.dp(20);
+                  box.setPadding(pad, pad / 2, pad, pad / 2);
+                  box.setBackgroundColor(org.telegram.ui.ActionBar.Theme.getColor(org.telegram.ui.ActionBar.Theme.key_windowBackgroundWhite));
+                  final android.widget.TextView label = new android.widget.TextView(context);
+                  label.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 16);
+                  label.setTextColor(org.telegram.ui.ActionBar.Theme.getColor(org.telegram.ui.ActionBar.Theme.key_windowBackgroundWhiteBlackText));
+                  label.setText("Shaffoflik darajasi: " + panelPercent() + "%");
+                  android.widget.SeekBar bar = new android.widget.SeekBar(context);
+                  bar.setMax(100);
+                  bar.setProgress(panelPercent());
+                  bar.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
+                      @Override
+                      public void onProgressChanged(android.widget.SeekBar seekBar, int progress, boolean fromUser) {
+                          label.setText("Shaffoflik darajasi: " + progress + "%");
+                          if (fromUser) prefs().edit().putInt("panel_percent", progress).apply();
+                      }
+
+                      @Override
+                      public void onStartTrackingTouch(android.widget.SeekBar seekBar) {
+                          seekBar.getParent().requestDisallowInterceptTouchEvent(true);
+                      }
+
+                      @Override
+                      public void onStopTrackingTouch(android.widget.SeekBar seekBar) {
+                      }
+                  });
+                  box.addView(label);
+                  box.addView(bar, new android.widget.LinearLayout.LayoutParams(-1, org.telegram.messenger.AndroidUtilities.dp(40)));
+                  sliderView = box;
+                  return box;
+              }
+
+              private void restartApp() {
+                  android.content.Context context = ApplicationLoader.applicationContext;
+                  android.content.Intent launch = context.getPackageManager().getLaunchIntentForPackage(context.getPackageName());
+                  if (launch == null || launch.getComponent() == null) return;
+                  context.startActivity(android.content.Intent.makeRestartActivityTask(launch.getComponent()));
+                  Runtime.getRuntime().exit(0);
+              }
+
+              private void stopApp() {
+                  if (getParentActivity() != null) getParentActivity().finishAndRemoveTask();
+                  new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> android.os.Process.killProcess(android.os.Process.myPid()), 500);
+              }''')
+
+          head = 'items.add(UItem.asHeader("Ikonkalar"));'
+          patch(S, head, '''items.add(UItem.asHeader("Pastki panel"));
+                  items.add(UItem.asCheck(32, "Shaffof panel").setChecked(clearTabs()));
+                  if (clearTabs()) items.add(UItem.asCustom(panelSlider()));
+                  items.add(UItem.asShadow(null));
+                  items.add(UItem.asHeader("Dam olish (ON / OFF)"));
+                  items.add(UItem.asButton(50, "Ilovani qayta ishga tushirish"));
+                  items.add(UItem.asButton(51, "OFF: Telegramdan dam olish"));
+                  items.add(UItem.asShadow("OFF: bildirishnoma kelmaydi va ilova yopiladi. Qaytish uchun ilovani ochib, ON tugmasini bosing."));
+                  ''' + head)
+          patch(S, 'if (item.id == 15) {', 'if (item.id == 50) {\n            restartApp();\n        } else if (item.id == 51) {\n            stopApp();\n        } else if (item.id == 15) {')
+          patch(S, 'if (PinkoraIcons.hasImported()) items.add(UItem.asButton(43, "Mening ikonkalarimni o‘chirish"));',
+                'if (PinkoraIcons.hasImported()) items.add(UItem.asButton(43, "Mening ikonkalarimni o‘chirish"));\n'
+                '        if (PinkoraIcons.hasImported()) items.add(UItem.asShadow(PinkoraIcons.status()));')
+
+          M = 'MainTabsActivity.java'
+          patch(M, 'tabsViewBackground.setAlpha(90);', 'tabsViewBackground.setAlpha(org.telegram.ui.PinkoraSettingsActivity.panelAlpha());')
+
+          # Pastki ikonkalar: hammasi bir xil olcham, yozuv ustiga chiqmaydi
+          G = 'Components/glass/GlassTabView.java'
+          size = 'org.telegram.ui.PinkoraSettingsActivity.tabSize()'
+          patch(G, 'tab.imageView.setLayoutParams(LayoutHelper.createFrame(32, 32, Gravity.CENTER_HORIZONTAL | Gravity.TOP, 0, -2, 0, 0));',
+                f'tab.imageView.setLayoutParams(LayoutHelper.createFrame({size}, {size}, Gravity.CENTER_HORIZONTAL | Gravity.TOP, 0, (32 - {size}) / 2f, 0, 0));', 2)
+          g = UI / G
+          t, n = re.subn(r'\n[^\n]*tab\.imageView\.setScaleX\(org\.telegram\.ui\.PinkoraSettingsActivity\.iconScale\(\)\);[^\n]*', '', g.read_text(encoding='utf-8'))
+          if n != 1:
+              raise SystemExit('XATO: profil olchami qatori topilmadi')
+          g.write_text(t, encoding='utf-8')
+
+          # Fayl nomlarini kengroq tanish va topilganlarni korsatish
+          I = 'PinkoraIcons.java'
+          patch(I, 'name = name.substring(0, dot);', '''name = name.substring(0, dot).trim();
+                  name = name.replace("'", "").replace("‘", "").replace("’", "").replace("ʻ", "");
+                  String[][] keys = {{"plus", "qoshish", "+"}, {"sozla", "setting"}, {"kontakt", "contact"}, {"profil"}, {"chat", "xabar"}, {"qongiroq", "call"}, {"tepa", "top"}};
+                  String[] targets = {"plus", "settings", "contacts", "profile", "chats", "calls", "top"};
+                  for (int i = 0; i < keys.length; i++) {
+                      for (String key : keys[i]) {
+                          if (name.contains(key)) return targets[i];
+                      }
+                  }''')
+          patch(I, 'public static boolean hasImported() {', '''public static String status() {
+                  StringBuilder found = new StringBuilder();
+                  StringBuilder absent = new StringBuilder();
+                  for (String slot : SLOTS) {
+                      StringBuilder list = file(slot).exists() ? found : absent;
+                      if (list.length() > 0) list.append(", ");
+                      list.append(slot);
+                  }
+                  return "Topildi: " + found + (absent.length() > 0 ? "\\nYo‘q: " + absent : "");
+              }
+
+              public static boolean hasImported() {''')
+          print('Panel, STOP START va ikonkalar tayyor')
+          PY
+      - name: ON OFF dam olish va ZIP dan keyin yopilish
+        run: |
+          python3 - <<'PY'
+          import pathlib
+          SRC = pathlib.Path('TMessagesProj/src/main/java/org/telegram')
+
+          (SRC / 'messenger/PinkoraRest.java').write_text('''package org.telegram.messenger;
+
+          import android.app.Activity;
+          import android.app.Dialog;
+          import android.content.Context;
+          import android.graphics.Color;
+          import android.view.Gravity;
+          import android.widget.Button;
+          import android.widget.LinearLayout;
+          import android.widget.TextView;
+
+          import androidx.core.app.NotificationManagerCompat;
+
+          public class PinkoraRest {
+              private static Dialog dialog;
+
+              public static boolean on() {
+                  return ApplicationLoader.applicationContext.getSharedPreferences("pinkora", Context.MODE_PRIVATE).getBoolean("rest", false);
+              }
+
+              public static void set(boolean value) {
+                  ApplicationLoader.applicationContext.getSharedPreferences("pinkora", Context.MODE_PRIVATE).edit().putBoolean("rest", value).commit();
+                  if (value) NotificationManagerCompat.from(ApplicationLoader.applicationContext).cancelAll();
+              }
+
+              public static void guard(Activity activity) {
+                  if (!on() || dialog != null && dialog.isShowing() && dialog.getOwnerActivity() == activity) return;
+                  final Dialog screen = new Dialog(activity, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
+                  LinearLayout box = new LinearLayout(activity);
+                  box.setOrientation(LinearLayout.VERTICAL);
+                  box.setGravity(Gravity.CENTER);
+                  box.setBackgroundColor(Color.BLACK);
+                  TextView text = new TextView(activity);
+                  text.setText("Telegram dam olishda (OFF)");
+                  text.setTextColor(Color.WHITE);
+                  text.setTextSize(20);
+                  text.setGravity(Gravity.CENTER);
+                  box.addView(text);
+                  Button turnOn = new Button(activity);
+                  turnOn.setText("ON: yoqish");
+                  turnOn.setOnClickListener(v -> {
+                      set(false);
+                      screen.dismiss();
+                  });
+                  box.addView(turnOn);
+                  Button close = new Button(activity);
+                  close.setText("Yopish");
+                  close.setOnClickListener(v -> activity.finishAndRemoveTask());
+                  box.addView(close);
+                  screen.setContentView(box);
+                  screen.setCancelable(false);
+                  screen.setOwnerActivity(activity);
+                  screen.show();
+                  dialog = screen;
+              }
+          }
+          ''', encoding='utf-8')
+
+          def patch(name, old, new):
+              f = SRC / name
+              t = f.read_text(encoding='utf-8')
+              if t.count(old) != 1:
+                  raise SystemExit(f'XATO: {name}: {t.count(old)} ta topildi: {old[:60]}')
+              f.write_text(t.replace(old, new), encoding='utf-8')
+
+          N = 'messenger/NotificationsController.java'
+          head = 'private void showOrUpdateNotification(boolean notifyAboutLast) {'
+          patch(N, head, head + '\n        if (PinkoraRest.on()) {\n            androidx.core.app.NotificationManagerCompat.from(ApplicationLoader.applicationContext).cancelAll();\n            return;\n        }')
+          sound = 'private void playInChatSound() {'
+          patch(N, sound, sound + '\n        if (PinkoraRest.on()) return;')
+          call = 'public static void show(Context context, Intent intent, TL_phone.PhoneCall call) {'
+          patch('messenger/voip/VoIPPreNotificationService.java', call, call + '\n        if (org.telegram.messenger.PinkoraRest.on()) return;')
+          resume = 'protected void onResume() {\n        super.onResume();\n        WidgetMedia.onAppPaused(false);'
+          patch('ui/LaunchActivity.java', resume, resume + '\n        org.telegram.messenger.PinkoraRest.guard(this);')
+
+          S = 'ui/PinkoraSettingsActivity.java'
+          patch(S, '} else if (item.id == 51) {\n            stopApp();', '} else if (item.id == 51) {\n            org.telegram.messenger.PinkoraRest.set(true);\n            stopApp();')
+          patch(S, 'prefs().edit().putInt("icons", 5).apply();\n                    if (listView != null) listView.adapter.update(true);',
+                'prefs().edit().putInt("icons", 5).commit();\n                    if (listView != null) listView.adapter.update(true);\n                    new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(this::stopApp, 2500);')
+          patch(S, '" ta ikonka qo‘shildi. Ilovani qayta oching."', '" ta ikonka qo‘shildi. Ilova yopiladi, qayta oching."')
+          print('ON OFF va ZIP tayyor')
+          PY
+      - name: OFF da aloqa uzilishi va skrinshotdagi tartib
+        run: |
+          python3 - <<'PY'
+          import pathlib
+          SRC = pathlib.Path('TMessagesProj/src/main/java/org/telegram')
+
+          def patch(name, old, new):
+              f = SRC / name
+              t = f.read_text(encoding='utf-8')
+              if t.count(old) != 1:
+                  raise SystemExit(f'XATO: {name}: {t.count(old)} ta topildi: {old[:60]}')
+              f.write_text(t.replace(old, new), encoding='utf-8')
+
+          # OFF: internet ulanishi uziladi, ON: tiklanadi
+          C = 'tgnet/ConnectionsManager.java'
+          patch(C, 'native_setNetworkAvailable(currentAccount, ApplicationLoader.isNetworkOnline(),',
+                   'native_setNetworkAvailable(currentAccount, !org.telegram.messenger.PinkoraRest.on() && ApplicationLoader.isNetworkOnline(),')
+          patch(C, 'enablePushConnection, ApplicationLoader.isNetworkOnline(),',
+                   'enablePushConnection, !org.telegram.messenger.PinkoraRest.on() && ApplicationLoader.isNetworkOnline(),')
+          R = 'messenger/PinkoraRest.java'
+          patch(R, 'set(false);\n', 'set(false);\n            for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {\n                if (UserConfig.getInstance(a).isClientActivated()) {\n                    org.telegram.tgnet.ConnectionsManager.getInstance(a).checkConnection();\n                }\n            }\n')
+
+          # ZIP tartibi: ekrandagi joylashuv boyicha
+          I = 'ui/PinkoraIcons.java'
+          patch(I, '{"profile", "top", "plus", "chats", "settings", "contacts", "calls"};',
+                   '{"profile", "top", "plus", "chats", "settings", "contacts", "calls", "menu"};')
+          patch(I, 'String[][] keys = {{"plus",', 'String[][] keys = {{"menu", "actionbar"}, {"fab", "floating", "plus",')
+          patch(I, 'String[] targets = {"plus",', 'String[] targets = {"menu", "plus",')
+          patch(I, 'private static String slotForName(String path) {', '''public static void applyMenu(org.telegram.ui.ActionBar.ActionBarMenuItem item) {
+                  if (item == null || !has("menu")) return;
+                  Bitmap source = BitmapFactory.decodeFile(file("menu").getAbsolutePath());
+                  if (source == null) return;
+                  int size = org.telegram.messenger.AndroidUtilities.dp(28);
+                  Bitmap small = Bitmap.createScaledBitmap(source, size, size, true);
+                  item.setIcon(new android.graphics.drawable.BitmapDrawable(ApplicationLoader.applicationContext.getResources(), small));
+                  final ImageView view = item.getIconView();
+                  view.getViewTreeObserver().addOnPreDrawListener(() -> {
+                      if (view.getColorFilter() != null) view.clearColorFilter();
+                      return true;
+                  });
+              }
+
+              private static String slotForName(String path) {''')
+          add = 'optionsItem = menu.addItem(4, R.drawable.ic_ab_other);'
+          patch('ui/DialogsActivity.java', add, add + '\n            org.telegram.ui.PinkoraIcons.applyMenu(optionsItem);')
+          print('OFF aloqa va ZIP tartibi tayyor')
+          PY
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Android vositalari
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
+      - name: API kalitlarini qo'yish
+        env:
+          API_ID: ${{ secrets.API_ID }}
+          API_HASH: ${{ secrets.API_HASH }}
+        run: |
+          F=TMessagesProj/src/main/java/org/telegram/messenger/BuildVars.java
+          sed -i -E "s/(APP_ID = )[0-9]+;/\1$API_ID;/" $F
+          sed -i -E "s/(APP_HASH = )\"[^\"]*\";/\1\"$API_HASH\";/" $F
+      - name: Debug menyuni o'chirish
+        run: |
+          F=TMessagesProj/src/main/java/org/telegram/messenger/BuildVars.java
+          sed -i -E 's/DEBUG_VERSION = [^;]+;/DEBUG_VERSION = false;/' $F
+          sed -i -E 's/DEBUG_PRIVATE_VERSION = [^;]+;/DEBUG_PRIVATE_VERSION = false;/' $F
+          sed -i -E 's/LOGS_ENABLED = [^;]+;/LOGS_ENABLED = false;/' $F
+          python3 - <<'PY'
+          import pathlib, re
+          f = pathlib.Path('TMessagesProj/src/main/java/org/telegram/ui/MainTabsActivity.java')
+          s = f.read_text()
+          s, n = re.subn(r'if \(BuildConfig\.DEBUG_PRIVATE_VERSION\) \{(\s*o\.add\(R\.drawable\.menu_download_round, "Dump Canvas")', r'if (false) {\1', s)
+          f.write_text(s)
+          print('Dump Canvas menyusi o\'chirildi:', n)
+          PY
+      - name: Yig'ish
+        run: |
+          chmod +x gradlew
+          ./gradlew :TMessagesProj_App:assembleAfatDebug --stacktrace
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apk
+          path: TMessagesProj_App/build/outputs/apk/**/*.apk
